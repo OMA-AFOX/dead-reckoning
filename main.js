@@ -1,70 +1,57 @@
-import {arcade} from './scores.js'
-import {orbit,challenge,beacon,accuracy} from './rules.js'
-const $=id=>document.getElementById(id),canvas=$('art'),g=canvas.getContext('2d'),start=$('start'),label=$('status'),note=$('note')
-g.scale(2,2)
-const tau=2*Math.PI,point=e=>{let r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(600,Math.round((e.clientX-r.left)*600/r.width))),Math.max(0,Math.min(480,Math.round((e.clientY-r.top)*480/r.height)))]}
-function disk(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,tau);g.fill()}
-function line(x,y,X,Y,c,w=1){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke()}
-function text(s,x,y,size=16,col='white'){g.font='600 '+size+'px system-ui';g.fillStyle=col;g.textAlign='center';g.fillText(s,x,y)}
-function shade(x,y,r,col){const a=g.createRadialGradient(x,y,0,x,y,r);a.addColorStop(0,col);a.addColorStop(1,'transparent');disk(x,y,r,a)}
-let running=false,moves=[]
-async function launch(){
- if(running||start.disabled)return
- start.disabled=true;start.textContent='Starting…'
- const seed=await board.begin()
- moves=[];reset(seed);start.textContent='Playing';running=true
+import { W, H, drawChart, pin } from './chart.js';
+import { CITIES } from './places.js';
+import { accuracy, challenge, km, place, tapped } from './rules.js';
+import { arcade } from './scores.js';
+
+const board = arcade('dead-reckoning'), $ = (id) => document.getElementById(id), canvas = $('chart'), g = canvas.getContext('2d'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const LOOK = 5000, FLIP = calm ? 1 : 750, DROP = 420;
+const s = { mode: 'title', maps: challenge(12), round: 0, total: 0, moves: [], guess: null, at: 0, off: [] };
+let scale = 1, before, after;
+
+const say = (big, small = '') => { const b = document.createElement('b'); b.textContent = big; $('say').replaceChildren(b, small); };
+const miles = (n) => (n < 100 ? Math.round(n) : Math.round(n / 10) * 10).toLocaleString('en-GB');
+function nearest(p) { let best, d = Infinity; for (const [name, [, lat, lng]] of Object.entries(CITIES)) { const k = km(p, { lat, lng }); if (k < d) { d = k; best = name; } } return d < 60 ? `It was at ${best}.` : `It was ${miles(d)} km from ${best}.`; }
+
+function chart() { const m = s.maps[s.round]; after = drawChart(scale, m.angle, m.zoom); }
+function resize() { const w = canvas.clientWidth; if (!w) return; const next = Math.min(3, (w * Math.min(2, devicePixelRatio || 1)) / W); if (Math.abs(next - scale) < 0.02 && before) return; scale = next; canvas.width = W * scale; canvas.height = H * scale; before = drawChart(scale); chart(); }
+
+function round(n) { s.round = n; s.mode = 'look'; s.at = performance.now(); s.guess = null; chart(); $('go').disabled = true; $('go').textContent = `Chart ${n + 1} of 5`; say('Remember this spot', 'The chart is about to turn.'); canvas.classList.remove('aim'); }
+function start() { board.hide(); const seed = board.begin(); Promise.resolve(seed).then((n) => { s.maps = challenge(n); s.total = 0; s.moves = []; s.off = []; $('log').replaceChildren(); round(0); if (innerWidth <= 800) canvas.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); }); }
+
+function guess(e) {
+  if (s.mode !== 'aim') return; const r = canvas.getBoundingClientRect(), fit = (v, most) => Math.max(0, Math.min(most, Math.round(v)));
+  const x = fit(((e.clientX - r.left) / r.width) * W, W), y = fit(((e.clientY - r.top) / r.height) * H, H), m = s.maps[s.round], truth = place(m.x, m.y), away = km(tapped(m, x, y), truth), points = accuracy(m, x, y);
+  s.guess = [x, y]; s.moves.push([x, y]); s.total += points; s.off.push(away); s.mode = 'shown'; s.at = performance.now(); canvas.classList.remove('aim');
+  const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('div'), c = document.createElement('b'); a.textContent = s.round + 1; b.textContent = `${miles(away)} km off`; c.textContent = points; li.append(a, b, c); $('log').append(li);
+  if (s.round < 4) { say(`${miles(away)} km off`, nearest(truth)); $('go').textContent = 'Next chart'; }
+  else {
+    let best = 0; try { best = Number(localStorage.getItem('dead-reckoning')) || 0; localStorage.setItem('dead-reckoning', Math.max(best, s.total)); } catch { /* private mode */ }
+    say(`${s.total.toLocaleString('en-GB')} out of 5,000`, `${s.total > best ? 'Your best yet. ' : `Your best is ${best.toLocaleString('en-GB')}. `}You were ${miles(s.off.reduce((t, n) => t + n) / 5)} km off on average.`); $('go').textContent = 'Play again'; board.end(s.total, s.moves);
+  }
+  $('go').disabled = false;
 }
-function end(score){
- running=false;start.disabled=false;start.textContent='Play again'
- board.end(score,moves)
- try{let best=Math.max(+(localStorage.getItem(slug)||0),score);localStorage.setItem(slug,best);note.textContent+=' · Best '+best}catch{}
+const next = () => { if (s.mode === 'title' || (s.mode === 'shown' && s.round === 4)) start(); else if (s.mode === 'shown') round(s.round + 1); };
+$('go').addEventListener('click', next); canvas.addEventListener('click', guess);
+
+const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
+function frame(now) {
+  const m = s.maps[s.round], t = now - s.at; g.setTransform(1, 0, 0, 1, 0, 0);
+  if (s.mode === 'look' && t > LOOK) { s.mode = 'flip'; s.at = now; } else if (s.mode === 'flip' && t > FLIP) { s.mode = 'aim'; s.at = now; say('Where was it?', 'Tap the chart to put the pin back.'); canvas.classList.add('aim'); }
+  if (s.mode === 'flip') { // turned over like a sheet of paper, so you can't just follow it round
+    const k = Math.min(1, t / FLIP), open = Math.abs(Math.cos(k * Math.PI)); g.fillStyle = '#0b2438'; g.fillRect(0, 0, canvas.width, canvas.height); const w = canvas.width * open; g.drawImage(k < 0.5 ? before : after, (canvas.width - w) / 2, 0, w, canvas.height); g.fillStyle = `rgba(4, 20, 34, ${0.55 * (1 - open)})`; g.fillRect(0, 0, canvas.width, canvas.height);
+    return requestAnimationFrame(frame);
+  }
+  const turned = s.mode === 'aim' || s.mode === 'shown'; g.drawImage(turned ? after : before, 0, 0); g.scale(scale, scale);
+  if (!turned) {
+    const x = W / 2 + m.x, y = H / 2 + m.y; const drop = s.mode === 'look' ? 60 * (1 - ease(t / DROP)) : calm ? 0 : 3 + Math.sin(now / 380) * 3; pin(g, x, y, drop);
+    if (s.mode === 'look') { const left = 1 - t / LOOK; g.strokeStyle = '#fff'; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); g.arc(x, y - 21 - drop, 19, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2); g.stroke(); }
+  }
+  if (s.mode === 'shown') {
+    const [x, y] = s.guess, k = ease((t - 260) / 520); pin(g, x, y, 40 * (1 - ease(t / 260)), '#2d6fd6');
+    if (t > 260) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(x, y); g.lineTo(x + (m.tx - x) * k, y + (m.ty - y) * k); g.stroke(); g.setLineDash([]); }
+    if (t > 620) pin(g, m.tx, m.ty, 50 * (1 - ease((t - 620) / DROP)));
+  }
+  requestAnimationFrame(frame);
 }
-start.onclick=launch
-function animate(step,draw){
- let then=performance.now(),acc=0
- function frame(t){
-  if(running){acc+=Math.min(100,t-then);while(acc>=1000/30&&running){step();acc-=1000/30}draw()}else acc=0
-  then=t;requestAnimationFrame(frame)
- }
- draw();requestAnimationFrame(frame)
-}
-import {LAND,DOTS,CITIES} from './places.js'
-const land=[],bits=atob(LAND),rad=Math.PI/180
-for(let i=0;i<DOTS;i++)if(bits.charCodeAt(i>>3)&(1<<(i&7)))land.push([Math.asin(1-2*(i+.5)/DOTS),i*2.399963229728653%(2*Math.PI)-Math.PI])
-const slug='dead-reckoning',board=arcade(slug)
-let maps=challenge(12),round=0,total=0,phase='intro',pick,at=0
-note.textContent='Five rounds. Five seconds to memorise each pin. Tap the map once it turns.'
-function reset(seed){maps=challenge(seed);round=0;total=0;begin()}
-function begin(){at=performance.now();phase='remember';start.disabled=true;start.textContent='Look closely';note.textContent='Remember the red pin.';pick=null}
-function step(){
- if(phase==='remember'&&performance.now()-at>=5000){phase='turn';at=performance.now()}
- if(phase==='turn'&&performance.now()-at>550){phase='guess';start.textContent='Your turn';note.textContent='Tap where the red pin was.'}
-}
-function draw(){
- let m=maps[round],turn=phase==='guess'||phase==='reveal',t=turn?1:0
- label.textContent='Round '+(round+1)+'/5  ·  '+total+' pts'
- g.fillStyle='#b4dbd4';g.fillRect(0,0,600,480)
- if(phase==='turn'){g.fillStyle='#153d40';g.fillRect(0,0,600,480);text('Reorienting…',300,240,24);return}
- g.save();g.translate(300,240);g.rotate(t*m.angle);let scale=1+(m.zoom-1)*t;g.scale(scale,scale)
- for(let i=-8;i<=8;i++)line(i*50,-240,i*50,240,'#47767733')
- for(let i=-5;i<=5;i++)line(-400,i*48,400,i*48,'#47767733')
- for(const [a,b] of land)disk(b*95,-a*131,1.96,'#437761')
- for(let n of ['London','New York','Tokyo','Sydney','Cape Town','São Paulo','Dubai','Singapore'])if(CITIES[n]){let [,a,b]=CITIES[n];disk(b*95*rad,-a*131*rad,3,'#ffebac');text(n,b*95*rad,-a*131*rad-6,9,'#112f36')}
- g.restore()
- g.save();g.translate(550,54);disk(0,0,31,'#fff6de');g.rotate(m.angle*t);text('N',0,-12,13,'#163d3e');line(0,15,0,-7,'#be402a',3);line(-5,0,0,-7,'#be402a',3);line(5,0,0,-7,'#be402a',3);g.restore()
- if(phase!=='guess'){
-  let x=turn?m.tx:300+m.x,y=turn?m.ty:240+m.y
-  if(pick){line(x,y,...pick,'#152931',2);disk(...pick,9,'#fff');disk(...pick,6,'#172847')}
-  disk(x,y,18,'#f650383d');disk(x,y,11,'white');disk(x,y,8,'#e03525')
- }
- if(phase==='remember'){g.fillStyle='#ad422a';g.fillRect(0,0,600*(1-(performance.now()-at)/5000),7)}
-}
-canvas.onclick=e=>{
- if(phase!=='guess')return
- pick=point(e);moves.push(pick);phase='reveal';let n=accuracy(maps[round],...pick);total+=n
- note.textContent='You scored '+n+' / 1,000. Your guess is blue.';start.disabled=false;start.textContent='Next map'
- if(round===4){note.textContent+=' Total '+total+' / 5,000';end(total)}
- draw()
-}
-start.onclick=()=>{if(running&&phase==='reveal'){round++;begin()}else launch()}
-animate(step,draw)
+new ResizeObserver(resize).observe(canvas); resize(); requestAnimationFrame(frame);
+window.__game = s;

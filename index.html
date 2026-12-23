@@ -1,3 +1,25 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dead Reckoning · Arthur Fox</title><meta name="description" content="Remember the pin. The map turns and zooms. Can you put it back in the right spot?"><link rel="stylesheet" href="style.css"></head>
-<body><main class="game"><header><a href="../">← Experiments</a><span>Map memory</span></header>
-<h1>Dead Reckoning</h1><p>Remember the pin. The map turns and zooms. Can you put it back in the right spot?</p><section><div class="row"><span id="status"></span><button class="go" id="start">Start</button></div><canvas id="art" width="1200" height="960" aria-label="Dead Reckoning game board"></canvas><p id="note" aria-live="polite"></p></section></main><script type="module" src="main.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Dead Reckoning</title>
+    <meta name="description" content="Remember the pin. The chart turns and zooms. Can you put it back in the right spot?" />
+    <meta name="theme-color" content="#0b2438" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <a class="home" href="../">← Experiments</a>
+    <main>
+      <header>
+        <h1>Dead Reckoning</h1>
+        <p id="say" aria-live="polite">Remember where the pin is. The chart will turn and zoom, and you put the pin back.</p>
+        <button id="go" type="button">Start</button>
+        <ol id="log"></ol>
+      </header>
+      <canvas id="chart" aria-label="A sea chart of the world"></canvas>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
